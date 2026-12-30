@@ -1,7 +1,39 @@
 #!/bin/bash
 
+autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+liquid=org.kde.liquidshell.desktop
+backup="$autostart/.liquidshell-backup"
+restore() {
+  local file
+  # The distribution may have changed the Plasma entry since the last run.
+  for file in org.kde.plasmashell.desktop plasmashell.desktop "$liquid"; do
+    if [[ -e "$backup/$file" || -L "$backup/$file" ]]; then
+      mv -fT "$backup/$file" "$autostart/$file" || return 1
+    elif [[ -f "$backup/$file.absent" ]]; then
+      rm -f "$autostart/$file" && rm -f "$backup/$file.absent" || return 1
+    fi
+  done
+  rmdir "$backup"
+}
+
+lock_and_recover() {
+  exec 9<"$autostart" || exit 1
+  flock -n 9 || { echo "Cannot lock $autostart" >&2; exit 1; }
+
+  [[ ! -L "$backup" ]] || exit 1
+  if [[ -d "$backup" ]]; then
+    restore || exit 1
+  fi
+}
+
 # Plasma 6.8 no longer ships an X11 session launcher.
 if [[ ! -x /usr/bin/startplasma-x11 && ! -x /usr/bin/startkde ]]; then
+  # An interrupted session may predate the removal of the X11 launcher.
+  if [[ -d "$backup" || -L "$backup" ]]; then
+    lock_and_recover
+    exec 9<&-
+  fi
+
   if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then
     exec dbus-run-session -- "$0"
   fi
@@ -38,37 +70,12 @@ if [[ ! -x /usr/bin/startplasma-x11 && ! -x /usr/bin/startkde ]]; then
 fi
 
 # Older Plasma sessions use XDG autostart to select the desktop shell.
-autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 mkdir -p "$autostart" || exit 1
 plasma=org.kde.plasmashell.desktop
 if [[ -f /etc/xdg/autostart/plasmashell.desktop ]]; then
   plasma=plasmashell.desktop
 fi
-liquid=org.kde.liquidshell.desktop
-
-# Keep the lock in the wrapper only, so desktop processes cannot inherit it.
-exec 9<"$autostart" || exit 1
-flock -n 9 || { echo "Cannot lock $autostart" >&2; exit 1; }
-
-backup="$autostart/.liquidshell-backup"
-restore() {
-  local file
-  # The distribution may have changed the Plasma entry since the last run.
-  for file in org.kde.plasmashell.desktop plasmashell.desktop "$liquid"; do
-    if [[ -e "$backup/$file" || -L "$backup/$file" ]]; then
-      mv -fT "$backup/$file" "$autostart/$file" || return 1
-    elif [[ -f "$backup/$file.absent" ]]; then
-      rm -f "$autostart/$file" && rm -f "$backup/$file.absent" || return 1
-    fi
-  done
-  rmdir "$backup"
-}
-
-# Recover interrupted setup or cleanup before recording new originals.
-[[ ! -L "$backup" ]] || exit 1
-if [[ -d "$backup" ]]; then
-  restore || exit 1
-fi
+lock_and_recover
 mkdir -m 700 "$backup" || exit 1
 trap 'restore || exit 1' EXIT
 trap 'exit 1' HUP INT TERM
