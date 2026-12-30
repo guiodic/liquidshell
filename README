@@ -35,7 +35,14 @@ Main Features:
 How to start liquidshell instead of plasmashell
 -----------------------------------------------
 
-Select "Liquidshell" from the list of possible session types on your login screen
+Select "Liquidshell" from the list of possible session types on your login screen.
+Install the project first so the display manager can find its X11 session entry.
+
+When neither startplasma-x11 nor startkde is available, start_liquidshell
+starts an X11 session directly. It needs an X server, kwin_x11, ksmserver
+and the D-Bus session tools. It requests kded6 and the KDE activity manager
+through D-Bus. This mode leaves your XDG autostart files untouched and
+does not run the full Plasma startup sequence.
 
 Building from source
 --------------------
