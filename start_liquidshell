@@ -46,19 +46,31 @@ if [[ -f /etc/xdg/autostart/plasmashell.desktop ]]; then
 fi
 liquid=org.kde.liquidshell.desktop
 
-# Restore the user's original files, including any custom autostart settings.
-backup=$(mktemp -d "$autostart/.liquidshell.XXXXXXXX") || exit 1
+# Keep the lock in the wrapper only, so desktop processes cannot inherit it.
+exec 9<"$autostart" || exit 1
+flock -n 9 || { echo "Cannot lock $autostart" >&2; exit 1; }
+
+backup="$autostart/.liquidshell-backup"
 restore() {
-  for file in "$plasma" "$liquid"; do
+  local file
+  # The distribution may have changed the Plasma entry since the last run.
+  for file in org.kde.plasmashell.desktop plasmashell.desktop "$liquid"; do
     if [[ -e "$backup/$file" || -L "$backup/$file" ]]; then
-      mv -f "$backup/$file" "$autostart/$file"
+      mv -fT "$backup/$file" "$autostart/$file" || return 1
     elif [[ -f "$backup/$file.absent" ]]; then
-      rm -f "$autostart/$file" "$backup/$file.absent"
+      rm -f "$autostart/$file" && rm -f "$backup/$file.absent" || return 1
     fi
   done
   rmdir "$backup"
 }
-trap restore EXIT
+
+# Recover interrupted setup or cleanup before recording new originals.
+[[ ! -L "$backup" ]] || exit 1
+if [[ -d "$backup" ]]; then
+  restore || exit 1
+fi
+mkdir -m 700 "$backup" || exit 1
+trap 'restore || exit 1' EXIT
 trap 'exit 1' HUP INT TERM
 for file in "$plasma" "$liquid"; do
   if [[ -e "$autostart/$file" || -L "$autostart/$file" ]]; then
@@ -71,7 +83,7 @@ cp "@KDE_INSTALL_FULL_APPDIR@/$liquid" "$autostart/" || exit 1
 printf '[Desktop Entry]\nHidden=true\n' > "$autostart/$plasma" || exit 1
 
 if [[ -x /usr/bin/startplasma-x11 ]]; then
-  /usr/bin/startplasma-x11
+  /usr/bin/startplasma-x11 9<&-
 else
-  /usr/bin/startkde
+  /usr/bin/startkde 9<&-
 fi
